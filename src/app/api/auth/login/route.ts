@@ -9,7 +9,7 @@ import {
 
 export async function POST(request: Request) {
   try {
-    if (!isAdminAuthConfigured()) {
+    if (!(await isAdminAuthConfigured())) {
       return NextResponse.json(
         {
           error:
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!verifyAdminCredentials(username, password)) {
+    if (!(await verifyAdminCredentials(username, password))) {
       return NextResponse.json(
         { error: "بيانات الدخول غير صحيحة." },
         { status: 401 }

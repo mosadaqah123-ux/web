@@ -10,6 +10,14 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const ATTORNEYS_FILE = path.join(DATA_DIR, "attorneys.json");
 const SETTINGS_FILE = path.join(DATA_DIR, "site-settings.json");
 const REQUESTS_FILE = path.join(DATA_DIR, "requests.json");
+const ADMIN_AUTH_FILE = path.join(DATA_DIR, "admin-auth.json");
+
+export interface StoredAdminAuth {
+  username: string;
+  passwordHash: string;
+  salt: string;
+  updatedAt?: string;
+}
 
 // Simple per-file mutex queue to avoid race conditions on concurrent local writes
 const writeQueues = new Map<string, Promise<unknown>>();
@@ -78,14 +86,25 @@ async function ensurePostgresSchema(): Promise<void> {
         );
       `);
       await pool.query(`
+        CREATE TABLE IF NOT EXISTS musadqh_admin_auth (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          salt TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await pool.query(`
         ALTER TABLE musadqh_attorneys ENABLE ROW LEVEL SECURITY;
         ALTER TABLE musadqh_site_settings ENABLE ROW LEVEL SECURITY;
         ALTER TABLE musadqh_requests ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE musadqh_admin_auth ENABLE ROW LEVEL SECURITY;
         DO $$
         BEGIN
           REVOKE ALL ON TABLE musadqh_requests FROM anon, authenticated;
           REVOKE ALL ON TABLE musadqh_attorneys FROM anon, authenticated;
           REVOKE ALL ON TABLE musadqh_site_settings FROM anon, authenticated;
+          REVOKE ALL ON TABLE musadqh_admin_auth FROM anon, authenticated;
         EXCEPTION WHEN undefined_object THEN
           NULL;
         END $$;
@@ -573,5 +592,54 @@ export async function deleteRequest(id: string): Promise<boolean> {
     if (next.length === current.length) return false;
     await writeJsonAtomic(REQUESTS_FILE, next);
     return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Admin Auth Storage
+// ---------------------------------------------------------------------------
+
+export async function getAdminAuth(): Promise<StoredAdminAuth | null> {
+  if (getDatabaseUrl()) {
+    await ensurePostgresSchema();
+    const pool = getPool();
+    const res = await pool.query<{ username: string; password_hash: string; salt: string; updated_at: string }>(
+      "SELECT username, password_hash, salt, updated_at FROM musadqh_admin_auth WHERE id = 'default'"
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      username: row.username,
+      passwordHash: row.password_hash,
+      salt: row.salt,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  const auth = await readOrSeedJson<StoredAdminAuth | null>(ADMIN_AUTH_FILE, null);
+  return auth;
+}
+
+export async function saveAdminAuth(auth: StoredAdminAuth): Promise<void> {
+  const now = new Date().toISOString();
+  if (getDatabaseUrl()) {
+    await ensurePostgresSchema();
+    const pool = getPool();
+    await pool.query(
+      `INSERT INTO musadqh_admin_auth (id, username, password_hash, salt, updated_at)
+       VALUES ('default', $1, $2, $3, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         username = EXCLUDED.username,
+         password_hash = EXCLUDED.password_hash,
+         salt = EXCLUDED.salt,
+         updated_at = NOW()`,
+      [auth.username, auth.passwordHash, auth.salt]
+    );
+    return;
+  }
+
+  assertWritableLocalOrThrow();
+  await enqueueWrite(ADMIN_AUTH_FILE, async () => {
+    await writeJsonAtomic(ADMIN_AUTH_FILE, { ...auth, updatedAt: now });
   });
 }

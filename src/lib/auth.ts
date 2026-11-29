@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { getAdminAuth } from "@/lib/storage";
 
 export const ADMIN_COOKIE_NAME = "musadqh_admin_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -18,15 +19,49 @@ function sha256Buffer(value: string): Buffer {
   return crypto.createHash("sha256").update(value, "utf8").digest();
 }
 
-export function isAdminAuthConfigured(): boolean {
-  return Boolean(
-    process.env.ADMIN_USERNAME &&
-      process.env.ADMIN_PASSWORD &&
-      getSessionSecret()
-  );
+export function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
+  const generatedSalt = salt || crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, generatedSalt, 64).toString("hex");
+  return { hash, salt: generatedSalt };
 }
 
-export function verifyAdminCredentials(username: string, password: string): boolean {
+export function verifyPasswordHash(password: string, hash: string, salt: string): boolean {
+  try {
+    const computedHash = crypto.scryptSync(password, salt, 64).toString("hex");
+    const a = Buffer.from(computedHash, "hex");
+    const b = Buffer.from(hash, "hex");
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+export async function isAdminAuthConfigured(): Promise<boolean> {
+  const secretConfigured = Boolean(getSessionSecret());
+  if (!secretConfigured) return false;
+
+  const stored = await getAdminAuth();
+  if (stored) return true;
+
+  return Boolean(process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD);
+}
+
+export async function verifyAdminCredentials(username: string, password: string): Promise<boolean> {
+  try {
+    const stored = await getAdminAuth();
+    if (stored) {
+      const userMatch = crypto.timingSafeEqual(
+        sha256Buffer(username.trim().toLowerCase()),
+        sha256Buffer(stored.username.trim().toLowerCase())
+      );
+      const passMatch = verifyPasswordHash(password, stored.passwordHash, stored.salt);
+      return userMatch && passMatch;
+    }
+  } catch (err) {
+    console.error("Error reading stored admin auth:", err);
+  }
+
   const expectedUser = process.env.ADMIN_USERNAME;
   const expectedPass = process.env.ADMIN_PASSWORD;
 

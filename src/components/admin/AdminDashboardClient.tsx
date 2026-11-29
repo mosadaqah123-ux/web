@@ -8,6 +8,7 @@ import { ConsultationRequest, SiteSettings } from "@/types/site";
 import RequestsManager from "@/components/admin/RequestsManager";
 import AttorneysManager from "@/components/admin/AttorneysManager";
 import SiteSettingsManager from "@/components/admin/SiteSettingsManager";
+import SecuritySettingsManager from "@/components/admin/SecuritySettingsManager";
 import {
   Inbox,
   Users,
@@ -18,6 +19,7 @@ import {
   AlertCircle,
   Clock,
   ShieldCheck,
+  KeyRound,
 } from "lucide-react";
 
 interface AdminDashboardClientProps {
@@ -27,7 +29,7 @@ interface AdminDashboardClientProps {
   initialSettings: SiteSettings;
 }
 
-type DashboardTab = "requests" | "attorneys" | "settings";
+type DashboardTab = "requests" | "attorneys" | "settings" | "security";
 
 export default function AdminDashboardClient({
   username,
@@ -37,6 +39,7 @@ export default function AdminDashboardClient({
 }: AdminDashboardClientProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<DashboardTab>("requests");
+  const [currentUsername, setCurrentUsername] = useState(username);
   const [requests, setRequests] = useState<ConsultationRequest[]>(initialRequests);
   const [attorneys, setAttorneys] = useState<Attorney[]>(initialAttorneys);
   const [settings, setSettings] = useState<SiteSettings>(initialSettings);
@@ -85,6 +88,11 @@ export default function AdminDashboardClient({
       label: "تعديل بيانات الموقع",
       icon: Settings,
     },
+    {
+      id: "security",
+      label: "أمان الحساب وكلمة المرور",
+      icon: KeyRound,
+    },
   ];
 
   return (
@@ -105,7 +113,7 @@ export default function AdminDashboardClient({
             <div className="hidden sm:block">
               <div className="text-xs font-bold text-gold-300">لوحة تحكم المسؤول</div>
               <div className="text-[11px] text-ivory-300/75 font-mono" dir="ltr">
-                {username}
+                {currentUsername}
               </div>
             </div>
           </div>
@@ -265,6 +273,14 @@ export default function AdminDashboardClient({
               settings={settings}
               onSettingsChange={setSettings}
               onNotify={handleNotify}
+            />
+          )}
+
+          {activeTab === "security" && (
+            <SecuritySettingsManager
+              username={currentUsername}
+              onNotify={handleNotify}
+              onUsernameUpdated={setCurrentUsername}
             />
           )}
         </div>
